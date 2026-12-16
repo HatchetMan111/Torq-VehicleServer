@@ -61,6 +61,11 @@ BASE_URL=""                 # TORQ_BASE_URL (öffentliche URL, optional im LAN)
 TORQ_TZ="Europe/Berlin"     # Zeitzone für Erinnerungen/Digests
 BACKUP_INTERVAL="24h"       # TORQ_BACKUP_INTERVAL (mind. 1h) oder "0"/"off" = aus
 BACKUP_KEEP=7               # TORQ_BACKUP_KEEP
+ADMIN_USER="admin"          # torq-Admin (3–32 Zeichen: A–Z a–z 0–9 . _ -)
+ADMIN_PASSWORD=""           # leer = zufällig generieren und am Ende anzeigen
+ADMIN_DISPLAY_NAME="Administrator"
+ADMIN_CREATE=1              # 1 = Admin-Konto anlegen, wenn die Ersteinrichtung offen ist
+ADMIN_CREATED=0             # 1 = in diesem Lauf neu angelegt → Passwort in Summary
 PORT_SET=0
 VERSION_SET=0
 TZ_SET=0
@@ -483,6 +488,8 @@ parse_args() {
             --tz)             val $((i+1)) --tz;             TORQ_TZ="$REPLY"; TZ_SET=1; i=$((i+2)) ;;
             --backup-interval) val $((i+1)) --backup-interval; BACKUP_INTERVAL="$REPLY"; BACKUP_INTERVAL_SET=1; i=$((i+2)) ;;
             --backup-keep)    val $((i+1)) --backup-keep;    BACKUP_KEEP="$REPLY"; BACKUP_KEEP_SET=1; i=$((i+2)) ;;
+            --admin-user)     val $((i+1)) --admin-user;     ADMIN_USER="$REPLY"; i=$((i+2)) ;;
+            --admin-password) val $((i+1)) --admin-password; ADMIN_PASSWORD="$REPLY"; i=$((i+2)) ;;
             --force)          FORCE_RECREATE=true; i=$((i+1)) ;;
             --yes|-y)         ASSUME_YES=true; i=$((i+1)) ;;
             --update)         UPDATE=true; i=$((i+1)) ;;
@@ -540,6 +547,12 @@ Optionen (hinter dem schließenden Anführungszeichen anhängen, z. B. ... " --i
   --backup-interval D  Automatische Backups im Betrieb (Default: 24h; mind. 1h
                      bzw. 60m; 'off' oder '0' schaltet sie aus)
   --backup-keep N    Wie viele Backup-Archive behalten werden (Default: 7)
+  --admin-user NAME  torq-Admin-Benutzername (Default: admin; 3–32 Zeichen:
+                     A–Z, a–z, 0–9, . _ -)
+  --admin-password PW  torq-Admin-Passwort (Default: zufällig generiert, mind.
+                     10 Zeichen). Beim Installieren wird das Admin-Konto
+                     automatisch angelegt und am Ende angezeigt (Update legt es
+                     nur an, solange die Ersteinrichtung noch offen ist).
   --force            Vorhandenen Container mit gleichem Hostname löschen und neu anlegen
   --yes / -y         Rückfragen überspringen
   --update           torq im bestehenden Container aktualisieren (.env + Daten bleiben)
@@ -628,6 +641,33 @@ validate_args() {
     if ! [[ "$BACKUP_KEEP" =~ ^[0-9]+$ ]] || [[ "$BACKUP_KEEP" -lt 1 ]]; then
         die "--backup-keep: ganze Zahl ≥ 1 erwartet – erhalten: '$BACKUP_KEEP'"
     fi
+    if ! [[ "$ADMIN_USER" =~ ^[A-Za-z0-9._-]{3,32}$ ]]; then
+        die "--admin-user: 3–32 Zeichen aus A–Z, a–z, 0–9, Punkt, Unterstrich, Bindestrich erwartet – erhalten: '$ADMIN_USER'"
+    fi
+    if [[ -n "$ADMIN_PASSWORD" ]]; then
+        if (( ${#ADMIN_PASSWORD} < 10 )); then
+            die "--admin-password: mindestens 10 Zeichen (torq-Regel) – erhaltene Länge: ${#ADMIN_PASSWORD}"
+        fi
+        if (( ${#ADMIN_PASSWORD} > 128 )); then
+            die "--admin-password: höchstens 128 Zeichen"
+        fi
+        if [[ "$ADMIN_PASSWORD" == *$'\n'* || "$ADMIN_PASSWORD" == *$'\r'* ]]; then
+            die "--admin-password: darf keine Zeilenumbrüche enthalten"
+        fi
+    fi
+}
+
+generate_admin_password() {
+    # 16 Zeichen A–Z a–z 0–9 – ohne Sonderzeichen, damit es sich am Ende der
+    # Installation leicht abtippen lässt (torq verlangt mindestens 10 Zeichen).
+    local pw=""
+    if command -v openssl >/dev/null 2>&1; then
+        pw=$(openssl rand -base64 48 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c 16 || true)
+    fi
+    if (( ${#pw} < 12 )); then
+        pw="Torq$(date +%s)Ab7"
+    fi
+    printf '%s' "$pw"
 }
 
 # ── In-Container-Setup-Script (idempotent) ─────────────────────────────────
@@ -642,7 +682,8 @@ write_inner_script() {
 # Variablen via env: APP_DIR, IMAGE, IMAGE_MODE, OCR, TORQ_PORT, PORT_MODE,
 #   TORQ_TZ, TZ_MODE, BASE_URL, URL_MODE, BACKUP_INTERVAL,
 #   BACKUP_INTERVAL_MODE, BACKUP_KEEP, BACKUP_KEEP_MODE, ARCHIVE_URL,
-#   INSTALLER_VERSION, UPDATE_MODE
+#   INSTALLER_VERSION, UPDATE_MODE, ADMIN_CREATE, ADMIN_USER,
+#   ADMIN_PASSWORD, ADMIN_DISPLAY_NAME
 # =============================================================================
 # shellcheck disable=SC1111  # deutsche Anführungszeichen („…“) sind Absicht
 set -Eeuo pipefail
@@ -675,6 +716,10 @@ BACKUP_INTERVAL_MODE="${BACKUP_INTERVAL_MODE:-set}"
 BACKUP_KEEP="${BACKUP_KEEP:-7}"
 BACKUP_KEEP_MODE="${BACKUP_KEEP_MODE:-set}"
 UPDATE_MODE="${UPDATE_MODE:-0}"
+ADMIN_CREATE="${ADMIN_CREATE:-0}"
+ADMIN_USER="${ADMIN_USER:-admin}"
+ADMIN_PASSWORD="${ADMIN_PASSWORD:-}"
+ADMIN_DISPLAY_NAME="${ADMIN_DISPLAY_NAME:-Administrator}"
 DATA_DIR="${APP_DIR}/data"
 COMPOSE_FILE="${APP_DIR}/docker-compose.yml"
 ENV_FILE="${APP_DIR}/.env"
@@ -899,6 +944,46 @@ if ! wait_http "http://127.0.0.1:${CHECK_PORT}/" 20 3; then
 fi
 ok "torq antwortet (Health + Web-UI auf Port ${CHECK_PORT})"
 
+# ── Ersteinrichtung: Administrator-Konto automatisch anlegen ───────────────
+# Damit das Passwort am Ende der Installation angezeigt werden kann, legt der
+# Installer das erste Admin-Konto über die öffentliche Setup-API an, solange
+# die Ersteinrichtung offen ist. Bei Updates auf bereits eingerichteten
+# Instanzen bleibt das bestehende Konto unangetastet.
+if [[ "$ADMIN_CREATE" == "1" ]]; then
+    echo ">>> Administrator-Konto anlegen ..."
+    if [[ -z "$ADMIN_PASSWORD" ]]; then
+        die "ADMIN_PASSWORD fehlt (Installer-Fehler)."
+    fi
+    SETUP_STATUS="$(curl -fsS --max-time 5 "http://127.0.0.1:${CHECK_PORT}/api/v1/setup/status" 2>/dev/null || true)"
+    if grep -q '"setup_required": *true' <<< "$SETUP_STATUS"; then
+        # JSON-Escaping für Backslash und Anführungszeichen (das Passwort darf
+        # Sonderzeichen enthalten; der Benutzername ist per Regex unkritisch).
+        jesc() {
+            local s="$1"
+            s="${s//\\/\\\\}"
+            s="${s//\"/\\\"}"
+            printf '%s' "$s"
+        }
+        SETUP_BODY="$(printf '{"username":"%s","password":"%s","display_name":"%s"}' \
+            "$ADMIN_USER" "$(jesc "$ADMIN_PASSWORD")" "$(jesc "$ADMIN_DISPLAY_NAME")")"
+        SETUP_OUT="$(mktemp /tmp/torq-setup.XXXXXX)"
+        SETUP_CODE="$(curl -s -o "$SETUP_OUT" -w '%{http_code}' --max-time 15 \
+            -X POST -H 'Content-Type: application/json' -H 'X-Torq-Request: 1' \
+            --data "$SETUP_BODY" "http://127.0.0.1:${CHECK_PORT}/api/v1/setup" || true)"
+        if [[ "$SETUP_CODE" != "201" ]]; then
+            die "Administrator-Konto '${ADMIN_USER}' konnte nicht angelegt werden (HTTP ${SETUP_CODE:-000}): $(cat "$SETUP_OUT" 2>/dev/null)\n  Debug: curl -s http://127.0.0.1:${CHECK_PORT}/api/v1/setup/status"
+        fi
+        rm -f "$SETUP_OUT"
+        printf 'created\n' > "${APP_DIR}/.admin-setup"
+        chmod 600 "${APP_DIR}/.admin-setup"
+        ok "Administrator-Konto '${ADMIN_USER}' angelegt"
+    else
+        printf 'existing\n' > "${APP_DIR}/.admin-setup"
+        chmod 600 "${APP_DIR}/.admin-setup"
+        echo "    Ersteinrichtung bereits abgeschlossen – bestehendes Admin-Konto bleibt unverändert."
+    fi
+fi
+
 echo ">>> Aufräumen ..."
 rm -rf "$SRC" /tmp/get-docker.sh
 
@@ -936,7 +1021,20 @@ run_inner_setup() {
         BACKUP_KEEP="$BACKUP_KEEP" BACKUP_KEEP_MODE="$bk_mode" \
         ARCHIVE_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}/archive/${REPO_REF}.tar.gz" \
         INSTALLER_VERSION="$INSTALLER_VERSION" UPDATE_MODE="$update_mode" \
+        ADMIN_CREATE="${ADMIN_CREATE:-1}" ADMIN_USER="$ADMIN_USER" \
+        ADMIN_PASSWORD="$ADMIN_PASSWORD" ADMIN_DISPLAY_NAME="$ADMIN_DISPLAY_NAME" \
         bash -c 'set -o pipefail; bash /root/setup-inner.sh 2>&1 | tee /var/log/torq-setup.log'
+    # Hat der In-Container-Lauf das Admin-Konto neu angelegt? (Marker-Datei im
+    # APP_DIR; "existing" bei bereits eingerichteten Instanzen)
+    if [[ "${ADMIN_CREATE:-1}" == "1" ]]; then
+        local admin_result=""
+        admin_result=$( (pct exec "$ct_id" -- cat "${APP_DIR}/.admin-setup" 2>/dev/null || true) | tr -d '[:space:]' )
+        if [[ "$admin_result" == "created" ]]; then
+            ADMIN_CREATED=1
+        else
+            ADMIN_CREATED=0
+        fi
+    fi
 }
 
 # ── Verifikation ───────────────────────────────────────────────────────────
@@ -1041,6 +1139,10 @@ print_summary() {
     backup_keep=$(get_env_value "$ct_id" TORQ_BACKUP_KEEP)
     local lan_url="http://${ct_ip}:${port}"
     local show_url="${base_url:-$lan_url}"
+    local pending=0
+    if setup_pending "$ct_id" "$port"; then
+        pending=1
+    fi
 
     echo ""
     echo -e "  ${GREEN}${BOLD}════════════════════════════════════════════════════════════${NC}"
@@ -1052,25 +1154,35 @@ print_summary() {
     if [[ -n "${CT_PASSWORD:-}" ]]; then
         echo -e "  ${GREEN}  🔑 Root-PW:       ${CT_PASSWORD}${NC}"
     fi
+    if [[ "${ADMIN_CREATED:-0}" == "1" && -n "${ADMIN_PASSWORD:-}" ]]; then
+        echo -e "  ${GREEN}  👤 torq-Login:    ${ADMIN_USER} / ${ADMIN_PASSWORD}${NC}"
+    fi
     echo -e "  ${GREEN}  🔧 Installer:     v${INSTALLER_VERSION} (Upstream ${UPSTREAM_OWNER}/${UPSTREAM_REPO})${NC}"
     echo -e "  ${GREEN}  📦 Image:         ${image:-ghcr.io/app-torq/torq:latest}${NC}"
     echo -e "  ${GREEN}  🗄️  Daten:         ${APP_DIR}/data im CT (SQLite, Uploads, secret.key)${NC}"
     echo -e "  ${GREEN}${BOLD}════════════════════════════════════════════════════════════${NC}"
 
     echo ""
-    if setup_pending "$ct_id" "$port"; then
+    if [[ "${ADMIN_CREATED:-0}" == "1" ]]; then
+        echo -e "  ${GREEN}${BOLD}✔ Einrichtung abgeschlossen – Administrator-Konto '${ADMIN_USER}' angelegt.${NC}"
+        echo "  Benutzername: ${ADMIN_USER}"
+        echo "  Passwort:     ${ADMIN_PASSWORD}"
+        echo "  Bitte nach der ersten Anmeldung unter ${show_url} ändern."
+    elif (( pending )); then
         echo -e "  ${YELLOW}${BOLD}⚠ Erster Aufruf – sofort Administrator-Konto anlegen!${NC}"
         echo "  torq hat KEIN Standard-Passwort und keinen Admin. Solange kein Administrator"
         echo "  existiert, kann JEDE Person, die ${show_url} erreicht, das Konto anlegen."
         echo "  Also direkt nach der Installation öffnen und das Admin-Konto erstellen."
     else
         echo -e "  ${GREEN}✔ Einrichtung abgeschlossen – Administrator-Konto vorhanden.${NC}"
-        echo "  Anmeldung unter ${show_url} (Konto/Passwort wie eingerichtet)."
+        echo "  Anmeldung unter ${show_url} (Passwort wie bei der Einrichtung)."
     fi
 
     echo ""
     echo -e "  ${CYAN}Erste Schritte:${NC}"
-    if setup_pending "$ct_id" "$port"; then
+    if [[ "${ADMIN_CREATED:-0}" == "1" ]]; then
+        echo "  1. ${show_url} öffnen und mit Benutzer ${ADMIN_USER} / Passwort ${ADMIN_PASSWORD} anmelden."
+    elif (( pending )); then
         echo "  1. ${show_url} öffnen und sofort das Administrator-Konto anlegen."
     else
         echo "  1. ${show_url} öffnen und anmelden."
@@ -1267,6 +1379,10 @@ do_install() {
     wait_for_ct_network "$CT_ID"
     verify_ct_dns "$CT_ID"
 
+    ADMIN_CREATE=1
+    if [[ -z "$ADMIN_PASSWORD" ]]; then
+        ADMIN_PASSWORD=$(generate_admin_password)
+    fi
     run_inner_setup "$CT_ID"
     verify_installation "$CT_ID"
     print_summary "$CT_ID"
@@ -1286,6 +1402,12 @@ do_update() {
     ensure_ct_running "$ct_id"
     verify_ct_dns "$ct_id"
 
+    # Admin nur anlegen, solange die Ersteinrichtung offen ist (entscheidet das
+    # In-Container-Setup anhand von /api/v1/setup/status).
+    ADMIN_CREATE=1
+    if [[ -z "$ADMIN_PASSWORD" ]]; then
+        ADMIN_PASSWORD=$(generate_admin_password)
+    fi
     run_inner_setup "$ct_id"
     verify_installation "$ct_id"
 

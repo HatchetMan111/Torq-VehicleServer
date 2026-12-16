@@ -26,11 +26,15 @@ bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Torq-Vehi
 **Ablauf nach dem Paste:** Abfragen (ID/Ressourcen/optional statische IP, Passwort) →
 Debian-Template (13 bevorzugt, Host-Architektur-geprüft) → unprivilegierter CT mit
 `nesting=1,keyctl=1` → Docker CE → Compose-Stack mit offiziellem Image → systemd-Unit
-`torq.service` → Health-/Web-UI-Prüfung (im CT **und** vom Host) → Zusammenfassung mit
-URL, Datenpfad und Backup-Befehlen.
+`torq.service` → Health-/Web-UI-Prüfung (im CT **und** vom Host) → **Administrator-Konto
+automatisch anlegen** → Zusammenfassung mit URL, Datenpfad, Backup-Befehlen und den
+**Zugangsdaten (Benutzername + Passwort)**.
 
-Danach: `http://<CT-IP>:8080` öffnen und **sofort das Administrator-Konto anlegen**
-(siehe Sicherheit).
+Die Zugangsdaten stehen am Ende deutlich in der Zusammenfassung (Box „torq-Login“ und
+Block „Einrichtung abgeschlossen“). Ohne `--admin-password` wird ein zufälliges
+16-stelliges Passwort (A–Z, a–z, 0–9) erzeugt und angezeigt – bitte nach der ersten
+Anmeldung ändern. Bei `--update` wird nur dann ein Konto angelegt, wenn die
+Ersteinrichtung noch offen ist; ein bestehendes Konto bleibt unangetastet.
 
 ## Was der Container bekommt
 
@@ -82,6 +86,12 @@ Hinter das schließende Anführungszeichen anhängen, z. B. `... " --id 214`:
 --backup-interval D  Automatische Backups: 24h (Default), 12h, 90m … mind. 1h;
                      'off' oder '0' schaltet sie aus
 --backup-keep N      Behalte alte Backup-Archive (Default: 7)
+--admin-user NAME    torq-Admin-Benutzername (Default: admin; 3–32 Zeichen:
+                     A–Z, a–z, 0–9, . _ -)
+--admin-password PW  torq-Admin-Passwort (Default: zufällig generiert, mind.
+                     10 Zeichen). Wird beim Installieren automatisch angelegt
+                     und am Ende der Installation angezeigt; bei --update nur,
+                     solange die Ersteinrichtung noch offen ist
 --force              Vorhandenen Container mit gleichem Hostname löschen und neu anlegen
 --yes / -y           Rückfragen überspringen
 --update             Image/Stack aktualisieren (.env + Daten bleiben erhalten)
@@ -161,10 +171,13 @@ die Proxy-IPs in `TORQ_TRUSTED_PROXIES` eintragen.
 
 ## Sicherheit
 
-- **Kein Standard-Passwort, kein Standard-Admin.** Bei torq kann die erste Person,
-  die die Instanz erreicht, das Administrator-Konto anlegen. Das Konto also
-  **unmittelbar nach der Installation** erstellen; die URL nicht vorher offen
-  zugänglich machen.
+- **Ersteinrichtung abgesichert:** Der Installer legt das erste Administrator-Konto
+  automatisch an, sobald die App gesund ist (über die öffentliche Setup-API mit
+  `X-Torq-Request: 1`). Damit bleibt das Zeitfenster, in dem jeder im LAN das Konto
+  übernehmen könnte, minimal. Benutzername und Passwort stehen am Ende der
+  Installation (Standard `admin` + zufälliges 16-stelliges Passwort); eigene Werte
+  per `--admin-user` / `--admin-password`. Das Passwort nach der ersten Anmeldung
+  in den Einstellungen ändern.
 - torq ist für **LAN/VPN** gedacht – Port 8080 nicht ungeschützt ins Internet stellen.
   Wenn extern, dann über HTTPS-Reverse-Proxy mit passender `TORQ_BASE_URL` und
   `TORQ_TRUSTED_PROXIES` bzw. per VPN.
@@ -224,11 +237,12 @@ bash harness/run.sh
 
 Der Harness fährt den Installer End-to-End gegen eine gemockte Proxmox-Umgebung
 (Fakebin `pct`/`pvesh`/`pveam`/`pvesm`/`qm`/`curl`/`apt-get`/`docker`/`systemctl`/
-`install`/`chown`, `unshare -rm` für root). **237/237 Assertions grün** – inklusive
+`install`/`chown`, `unshare -rm` für root). **263/263 Assertions grün** – inklusive
 Happy Path, Arch-Falle, statischer IP/Gateway, `--ocr`/`--version`, Backup-Optionen,
-Update mit Erhalt eigener `.env`-Werte, Status, Uninstall, Fehlerpfaden (Template,
-Spawn, Archiv, Compose-Config, Pull, Service, Health, DNS-Fallback, apt-Sandbox)
-und Einzeiler-/Debug-Form.
+Admin-Anlage (automatisch, eigene Zugangsdaten, JSON-Sonderzeichen, Fehlerfall,
+Update mit bestehendem Konto), Update mit Erhalt eigener `.env`-Werte, Status,
+Uninstall, Fehlerpfaden (Template, Spawn, Archiv, Compose-Config, Pull, Service,
+Health, DNS-Fallback, apt-Sandbox) und Einzeiler-/Debug-Form.
 
 **Real-Lauf (Proxmox VE 9.1.1, 2026-12-16):** Der Einzeiler wurde auf einem
 Proxmox-Host getestet – CT 112, IP `10.120.1.78`, Port 8080, torq `v1.35.0`

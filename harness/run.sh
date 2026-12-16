@@ -504,6 +504,19 @@ STUB
         exit 0 ;;
 esac
 
+# POST /api/v1/setup: Admin-Konto anlegen (Ersteinrichtung, --data im Aufruf)
+if [[ "$url" == */api/v1/setup && " $* " == *" --data "* ]]; then
+    if [[ -f "$HS/setup_fail" ]]; then
+        if [[ -n "$outfile" ]]; then echo '{"error":{"code":"setup.already_completed"}}' > "$outfile"; fi
+        if [[ "$*" == *"-w"* ]]; then echo "409"; fi
+        exit 0
+    fi
+    touch "$HS/setup_done"
+    if [[ -n "$outfile" ]]; then echo '{"user":{"username":"admin"}}' > "$outfile"; fi
+    if [[ "$*" == *"-w"* ]]; then echo "201"; fi
+    exit 0
+fi
+
 # Health-/HTTP-Checks (2xx zählt als "antwortet").
 code="200"
 if [[ -f "$HS/health_down" ]]; then code="000"; fi
@@ -827,6 +840,10 @@ assert_out "Option --port braucht einen Wert"
 
 t "Ungültige Argumente"
 reset_state
+run_case timeout 60 "$MK/mock-runner.sh" --admin-user ab
+assert_exit 1 "$LAST_RC"; assert_out "3–32 Zeichen"
+run_case timeout 60 "$MK/mock-runner.sh" --admin-password short
+assert_exit 1 "$LAST_RC"; assert_out "mindestens 10 Zeichen"
 run_case timeout 60 "$MK/mock-runner.sh" --port 99999
 assert_exit 1 "$LAST_RC"; assert_out "Ungültiger Port"
 run_case timeout 60 "$MK/mock-runner.sh" --port abc
@@ -889,7 +906,11 @@ assert_out "Web-UI antwortet im Container (HTTP 200 auf Port 8080)"
 assert_out "Vom Host erreichbar: http://10.120.5.42:8080 (HTTP 200)"
 assert_out "torq ist bereit!"
 assert_out "http://10.120.5.42:8080"
-assert_out "Erster Aufruf – sofort Administrator-Konto anlegen"
+assert_out "Administrator-Konto 'admin' angelegt"
+assert_out "Einrichtung abgeschlossen – Administrator-Konto 'admin' angelegt."
+assert_out_re "torq-Login:    admin / [A-Za-z0-9]{16}"
+assert_out_re "Passwort:     [A-Za-z0-9]{16}"
+assert_no_out "Erster Aufruf – sofort Administrator-Konto anlegen"
 assert_out_re "Root-PW:       [A-Za-z0-9+/=]{12}"
 assert_out "Backups:"
 assert_out "Automatisch alle 24h"
@@ -922,6 +943,10 @@ assert_calls 1 "pct create 214"
 assert_calls 1 "pvesh get /cluster/nextid"
 assert_calls 1 "chown -R 65532:65532"
 assert_calls 1 "systemctl enable torq"
+assert_calls 1 "api/v1/setup"
+assert_calls 1 '--data {"username":"admin"'
+assert_file "$MOCKROOT/opt/torq/.admin-setup"
+assert_fcontains "$MOCKROOT/opt/torq/.admin-setup" "created"
 assert_docker 1 "compose"
 assert_docker 1 "pull"
 assert_docker 1 "config -q"
@@ -992,6 +1017,14 @@ run_case timeout 60 "$MK/mock-runner.sh"
 assert_exit 1 "$LAST_RC"
 assert_out "torq antwortet nicht"
 
+t "Admin-Anlage scheitert → Fehlerkette"
+reset_state
+touch "$HS/setup_fail"
+run_case timeout 60 "$MK/mock-runner.sh"
+assert_exit 1 "$LAST_RC"
+assert_out "Administrator-Konto 'admin' konnte nicht angelegt werden (HTTP 409)"
+assert_out "Container 214 wurde NICHT gelöscht"
+
 t "apt-Sandbox-Fallback (update scheitert einmal)"
 reset_state
 touch "$HS/apt_update_fail"
@@ -1054,6 +1087,19 @@ assert_fregex "$MOCKROOT/opt/torq/.env" "^TORQ_BASE_URL=https://torq.example.com
 assert_fregex "$MOCKROOT/opt/torq/.env" "^TORQ_BACKUP_INTERVAL=12h$"
 assert_fregex "$MOCKROOT/opt/torq/.env" "^TORQ_BACKUP_KEEP=3$"
 assert_fregex "$MOCKROOT/opt/torq/.env" "^TORQ_OCR=true$"
+
+t "Admin-Konto mit eigenen Zugangsdaten"
+reset_state
+run_case timeout 60 "$MK/mock-runner.sh" --admin-user chef --admin-password 'MeinPasswort123!'
+assert_exit 0 "$LAST_RC"
+assert_out "Administrator-Konto 'chef' angelegt"
+assert_out "torq-Login:    chef / MeinPasswort123!"
+assert_calls 1 '"username":"chef"'
+assert_calls 1 '"password":"MeinPasswort123!"'
+reset_state
+run_case timeout 60 "$MK/mock-runner.sh" --admin-user chef --admin-password 'Pa"ss\Wort123'
+assert_exit 0 "$LAST_RC"
+assert_calls 1 '"password":"Pa\"ss\\Wort123"'
 
 t "Backup aus (--backup-interval off)"
 reset_state
@@ -1121,6 +1167,8 @@ assert_fregex "$MOCKROOT/opt/torq/.env" "^TORQ_TRUSTED_PROXIES=172.16.0.0/12$"
 assert_out "Update abgeschlossen"
 assert_out "http://10.120.5.42:8090"
 assert_out "https://alt.example.com"
+assert_out "Administrator-Konto 'admin' angelegt"
+assert_out_re "torq-Login:    admin / [A-Za-z0-9]{16}"
 assert_no_calls "pct create"
 assert_docker 1 "pull"
 
@@ -1207,6 +1255,8 @@ run_case timeout 60 "$MK/mock-runner.sh" --update
 assert_exit 0 "$LAST_RC"
 assert_out "Einrichtung abgeschlossen – Administrator-Konto vorhanden."
 assert_no_out "Erster Aufruf – sofort Administrator-Konto anlegen"
+assert_no_out "torq-Login:"
+assert_no_calls '--data {"username"'
 
 t "Status (Container läuft, Service tot)"
 reset_state
