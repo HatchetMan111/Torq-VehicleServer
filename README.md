@@ -46,6 +46,7 @@ Ersteinrichtung noch offen ist; ein bestehendes Konto bleibt unangetastet.
 | Web-UI | Port **8080** (`http://<CT-IP>:8080`), Health: `/healthz` |
 | Daten | `/opt/torq/data` im CT (Bind-Mount nach `/data`): SQLite, Uploads, `secret.key`, Backups |
 | systemd | `torq.service` (`docker compose up -d --wait --remove-orphans`, `RemainAfterExit=yes`) |
+| Zugang | Admin-Konto wird automatisch angelegt; Benutzername (Default `admin`) + zufälliges Passwort stehen am Ende der Installation (`--admin-user`/`--admin-password`) |
 | Backups | automatisch alle **24h** nach `/opt/torq/data/backups`, die letzten **7** Archive |
 
 ### Ressourcen-Empfehlung
@@ -249,7 +250,10 @@ Proxmox-Host getestet – CT 112, IP `10.120.1.78`, Port 8080, torq `v1.35.0`
 (`healthy`). Geprüft wurden Installation, `--status`, `--update` (Daten und
 `.env` bleiben erhalten), `pct reboot` (Autostart auf `onboot=1`, Container nach
 ~10 s wieder healthy), Backup (`docker exec torq /torq backup`) sowie die
-Ersteinrichtung und Anmeldung über die Web-UI in Chromium.
+Ersteinrichtung und Anmeldung über die Web-UI in Chromium. Die automatische
+Admin-Anlage mit Passwortanzeige wurde in einem temporären CT 113 real geprüft
+(generiertes Passwort aus der Zusammenfassung → Login HTTP 200, `--update`
+lässt das Konto unverändert); CT 113 wurde danach wieder entfernt.
 
 ## Bekannte Einschränkungen
 
