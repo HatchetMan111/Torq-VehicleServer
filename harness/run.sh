@@ -136,7 +136,7 @@ reset_state() { # frischer CT-Zustand für den nächsten Case
     # Persistente Fixture-Flags, die kein "*_fail"/"*_down"-Muster treffen:
     rm -f "$HS"/pveam_empty "$HS"/template_downloaded "$HS"/nextid "$HS"/pvesm_fail \
           "$HS"/no_thin "$HS"/ps_empty "$HS"/torq_down "$HS"/apt_update_fail \
-          "$HS"/apt_update_fail_count
+          "$HS"/apt_update_fail_count "$HS"/low_space "$HS"/old_pvesm_format
     echo "ok" > "$HS/getent_mode"
     # shellcheck disable=SC2115  # MOCKROOT endet auf torq-harness.*, nie auf "/"
     rm -rf "$MOCKROOT"/* "$MK/fixtures"/*
@@ -437,19 +437,31 @@ cat > "$MK/mock-pvesm" <<'EOF'
 #!/usr/bin/env bash
 # pvesm-Mock: Storage-Liste. local = dir (klein), local-lvm = lvmthin (groß),
 # zfs = zfspool (noch größer) – die automatische Wahl MUSS local-lvm nehmen.
+# Standard = echtes Proxmox-8/9-Format: 7 Datenspalten mit Status, KiB-Zahlen.
 set -u
 HS="${HARNESS_STATE:?}"
 echo "pvesm $*" >> "$HS/calls.log"
 if [[ -f "$HS/pvesm_fail" ]]; then exit 1; fi
-if [[ -f "$HS/no_thin" ]]; then
-    printf 'Name            Type     Total           Used       Available     Capacity\n'
-    printf 'local           dir      20.00G          3.00G      17.00G            15%%\n'
-else
+if [[ -f "$HS/old_pvesm_format" ]]; then
+    # Alt-/vereinfachtes Format: 6 Spalten mit Einheiten
     printf 'Name            Type     Total           Used       Available     Capacity\n'
     printf 'local           dir      20.00G          3.00G      17.00G            15%%\n'
     printf 'local-lvm       lvmthin  157.00G         10.00G     147.00G             6%%\n'
-    printf 'zfs             zfspool  200.00G         50.00G     150.00G            25%%\n'
+    exit 0
 fi
+printf 'Name             Type     Status     Total (KiB)      Used (KiB) Available (KiB)        %%\n'
+if [[ -f "$HS/no_thin" ]]; then
+    printf 'local             dir     active        71126168        29920176        37547240   42.07%%\n'
+    exit 0
+fi
+if [[ -f "$HS/low_space" ]]; then
+    lvm_avail=4096000
+else
+    lvm_avail=25109757
+fi
+printf 'local             dir     active        71126168        29920176        37547240   42.07%%\n'
+printf 'local-lvm     lvmthin     active       165195776       140086018        %s   84.80%%\n' "$lvm_avail"
+printf 'zfs             zfspool     active       209715200        52428800       157286400    25.00%%\n'
 exit 0
 EOF
 
@@ -986,6 +998,23 @@ assert_exit 0 "$LAST_RC"
 assert_out "Automatisch gewählt: local (Typ dir)"
 assert_out "liegt auf dem Dateisystem des Hosts"
 assert_fcontains "$HS/ct_214.create" "--rootfs local:8"
+
+t "Wenig Platz auf Thin-Pool (KiB-Parsing, Proxmox-9-Format)"
+reset_state
+touch "$HS/low_space"
+run_case timeout 60 "$MK/mock-runner.sh"
+assert_exit 0 "$LAST_RC"
+assert_out "hat nur ~4000 MB frei – 8 GB angefragt"
+assert_no_out "133 MB"
+assert_fcontains "$HS/ct_214.create" "--rootfs local-lvm:8"
+
+t "pvesm im Altformat (6 Spalten, mit Einheiten)"
+reset_state
+touch "$HS/old_pvesm_format"
+run_case timeout 60 "$MK/mock-runner.sh"
+assert_exit 0 "$LAST_RC"
+assert_out "Automatisch gewählt: local-lvm (Typ lvmthin)"
+assert_no_out "MB frei – 8 GB angefragt"
 
 t "DNS-Fallback (getent erst fail, dann ok)"
 reset_state

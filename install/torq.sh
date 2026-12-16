@@ -335,8 +335,13 @@ storage_rank() {
 }
 
 size_to_mb() {
-    # pvesm-Größenangabe (157.00G, 512.00M, 900.00K, 12.50T, 0, -) → MB
+    # pvesm-Größenangabe: rohe KiB-Zahl (23292604, Proxmox 8/9) oder
+    # formatierte Angabe (157.00G, 512.00M, 900.00K, 12.50T) → MB
     local v="$1" unit n
+    if [[ "$v" =~ ^[0-9]+$ ]]; then
+        echo $(( v / 1024 ))
+        return 0
+    fi
     unit="${v: -1}"
     n="${v%[A-Za-z]}"
     n="${n%%.*}"
@@ -349,7 +354,7 @@ size_to_mb() {
         M|m) echo "$n" ;;
         G|g) echo $(( n * 1024 )) ;;
         T|t) echo $(( n * 1024 * 1024 )) ;;
-        *)   echo $(( n / 1048576 )) ;;
+        *)   echo 0 ;;
     esac
 }
 
@@ -358,16 +363,30 @@ detect_storage() {
     # → neue Container landen nie aus Versehen auf der Host-Root-Platte.
     # Bei gleichem Rang gewinnt der Speicher mit dem meisten freien Platz.
     local out="" best="" best_rank=99 best_avail=-1
-    local name type _total _used avail _pct rank mb
+    local line name type avail rank mb
+    local -a cols=()
     out=$(pvesm status --content rootdir 2>/dev/null || true)
     if [[ -z "$out" ]]; then
         out=$(pvesm status 2>/dev/null || true)
     fi
-    while read -r name type _total _used avail _pct; do
-        if [[ -z "${name:-}" || "$name" == "Name" ]]; then
+    while IFS= read -r line; do
+        if [[ -z "$line" ]]; then
             continue
         fi
-        mb=$(size_to_mb "${avail:--}")
+        read -r -a cols <<< "$line"
+        name="${cols[0]:-}"
+        type="${cols[1]:-}"
+        if [[ -z "$name" || "$name" == "Name" ]]; then
+            continue
+        fi
+        # Proxmox 8/9: Name Type Status Total Used Available %  (7 Spalten)
+        # ältere/vereinfachte Ausgabe: Name Type Total Used Available % (6)
+        if (( ${#cols[@]} >= 7 )); then
+            avail="${cols[5]:--}"
+        else
+            avail="${cols[4]:--}"
+        fi
+        mb=$(size_to_mb "$avail")
         rank=$(storage_rank "$type")
         if [[ $rank -lt $best_rank || ( $rank -eq $best_rank && $mb -gt $best_avail ) ]]; then
             best="$name"
@@ -380,9 +399,19 @@ detect_storage() {
 
 storage_free_mb() {
     local storage="$1" line avail
+    local -a cols=()
     line=$(pvesm status 2>/dev/null | awk -v s="$storage" '$1==s {print; exit}' || true)
-    avail=$(awk '{print $5}' <<< "$line")
-    size_to_mb "${avail:--}"
+    if [[ -z "$line" ]]; then
+        echo 0
+        return 0
+    fi
+    read -r -a cols <<< "$line"
+    if (( ${#cols[@]} >= 7 )); then
+        avail="${cols[5]:--}"
+    else
+        avail="${cols[4]:--}"
+    fi
+    size_to_mb "$avail"
 }
 
 storage_type() {

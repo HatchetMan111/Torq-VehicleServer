@@ -224,7 +224,7 @@ bash harness/run.sh
 
 Der Harness fährt den Installer End-to-End gegen eine gemockte Proxmox-Umgebung
 (Fakebin `pct`/`pvesh`/`pveam`/`pvesm`/`qm`/`curl`/`apt-get`/`docker`/`systemctl`/
-`install`/`chown`, `unshare -rm` für root). **224/224 Assertions grün** – inklusive
+`install`/`chown`, `unshare -rm` für root). **231/231 Assertions grün** – inklusive
 Happy Path, Arch-Falle, statischer IP/Gateway, `--ocr`/`--version`, Backup-Optionen,
 Update mit Erhalt eigener `.env`-Werte, Status, Uninstall, Fehlerpfaden (Template,
 Spawn, Archiv, Compose-Config, Pull, Service, Health, DNS-Fallback, apt-Sandbox)
