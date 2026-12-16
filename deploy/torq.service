@@ -1,0 +1,19 @@
+[Unit]
+Description=torq – Wartungs-Logbuch (Docker-Compose-Stack)
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/torq
+# up -d wartet, bis der Container healthy ist (torq healthcheck → /healthz).
+ExecStart=/usr/bin/docker compose -f /opt/torq/docker-compose.yml up -d --remove-orphans --wait --wait-timeout 240
+ExecStop=/usr/bin/docker compose -f /opt/torq/docker-compose.yml down
+ExecReload=/usr/bin/docker compose -f /opt/torq/docker-compose.yml up -d --remove-orphans --wait --wait-timeout 240
+TimeoutStartSec=300
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

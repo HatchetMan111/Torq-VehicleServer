@@ -1,0 +1,45 @@
+# torq – self-hosted Wartungs-Logbuch für Autos, Motorräder und Maschinen
+# (app-torq/torq, MIT). Ein statisches Go-Binary mit eingebetteter React-SPA
+# und SQLite – ein kleiner Container, kein externer Dienst.
+#
+# Installiert und verwaltet von Torq-Proxmox; die Datei liegt im Container
+# unter /opt/torq/docker-compose.yml. Alle Einstellungen stehen in
+# /opt/torq/.env (vom Installer geschrieben, darf ergänzt werden).
+#
+# Wichtig: Das Image läuft als nonroot (UID/GID 65532). Der Bind-Mount ./data
+# muss deshalb 65532:65532 gehören – der Installer setzt das.
+name: torq
+
+services:
+  torq:
+    image: ${TORQ_IMAGE:-ghcr.io/app-torq/torq:latest}
+    container_name: torq
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:${TORQ_PORT:-8080}:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      # Zeitzone für Erinnerungen und Digests (nicht mit der Host-TZ verwechseln)
+      TZ: ${TORQ_TZ:-Europe/Berlin}
+      # Öffentliche URL, z. B. https://torq.example.com – leer lassen im LAN.
+      # Aktiviert Links in Benachrichtigungen, Passkeys, SSO, Secure-Cookies.
+      TORQ_BASE_URL: ${TORQ_BASE_URL:-}
+      # Optionale Proxy-CIDRs für Betrieb hinter Reverse-Proxy (z. B. 172.16.0.0/12)
+      TORQ_TRUSTED_PROXIES: ${TORQ_TRUSTED_PROXIES:-}
+      # Backups im Betrieb: Intervall (Go-Duration, mind. 1h) und Aufbewahrung
+      TORQ_BACKUP_INTERVAL: ${TORQ_BACKUP_INTERVAL:-}
+      TORQ_BACKUP_KEEP: ${TORQ_BACKUP_KEEP:-7}
+      # OCR für gescannte Bibliotheks-PDFs (nur mit dem -ocr-Image sinnvoll)
+      TORQ_OCR: ${TORQ_OCR:-false}
+    healthcheck:
+      test: ["CMD", "/torq", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
