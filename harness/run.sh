@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  🧪 Torq-Proxmox – Mock-Harness
+#  🧪 Torq-VehicleServer – Mock-Harness
 #  Testet install/torq.sh End-to-End gegen eine gemockte Proxmox-Umgebung:
 #   - `unshare -rm` mappt den Harness-User auf root (EUID-Prüfung des Scripts)
 #   - pct/pvesh/pveam/pvesm/qm/curl/apt-get/docker/systemctl/install/chown

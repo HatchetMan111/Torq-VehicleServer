@@ -2,7 +2,7 @@
 # (app-torq/torq, MIT). Ein statisches Go-Binary mit eingebetteter React-SPA
 # und SQLite – ein kleiner Container, kein externer Dienst.
 #
-# Installiert und verwaltet von Torq-Proxmox; die Datei liegt im Container
+# Installiert und verwaltet von Torq-VehicleServer; die Datei liegt im Container
 # unter /opt/torq/docker-compose.yml. Alle Einstellungen stehen in
 # /opt/torq/.env (vom Installer geschrieben, darf ergänzt werden).
 #

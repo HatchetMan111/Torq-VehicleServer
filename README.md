@@ -1,4 +1,4 @@
-# 🔧 Torq-Proxmox
+# 🔧 Torq-VehicleServer
 
 Ein-Klick-Installer für [torq](https://github.com/app-torq/torq) (MIT) auf Proxmox VE –
 im Stil der [Proxmox VE Community Scripts](https://community-scripts.github.io/ProxmoxVE).
@@ -20,7 +20,7 @@ unprivilegierten LXC-Container.
 Auf dem Proxmox-Host als root:
 
 ```bash
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Torq-Proxmox/main/install/torq.sh)"
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Torq-VehicleServer/main/install/torq.sh)"
 ```
 
 **Ablauf nach dem Paste:** Abfragen (ID/Ressourcen/optional statische IP, Passwort) →
@@ -94,13 +94,13 @@ Hinter das schließende Anführungszeichen anhängen, z. B. `... " --id 214`:
 
 ```bash
 # Aktualisieren (Image ziehen, .env + Daten bleiben)
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Torq-Proxmox/main/install/torq.sh)" -- --update
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Torq-VehicleServer/main/install/torq.sh)" -- --update
 
 # Status (Service, Container, Health, Version, Port, Backup, Erreichbarkeit)
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Torq-Proxmox/main/install/torq.sh)" -- --status
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Torq-VehicleServer/main/install/torq.sh)" -- --status
 
 # Deinstallieren (löscht Container + /opt/torq/data = DB, Uploads, Backups)
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Torq-Proxmox/main/install/torq.sh)" -- --uninstall
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Torq-VehicleServer/main/install/torq.sh)" -- --uninstall
 ```
 
 `--update` behält ohne weitere Flags bestehende Werte aus `/opt/torq/.env`
