@@ -230,11 +230,15 @@ Update mit Erhalt eigener `.env`-Werte, Status, Uninstall, Fehlerpfaden (Templat
 Spawn, Archiv, Compose-Config, Pull, Service, Health, DNS-Fallback, apt-Sandbox)
 und Einzeiler-/Debug-Form.
 
+**Real-Lauf (Proxmox VE 9.1.1, 2026-12-16):** Der Einzeiler wurde auf einem
+Proxmox-Host getestet – CT 112, IP `10.120.1.78`, Port 8080, torq `v1.35.0`
+(`healthy`). Geprüft wurden Installation, `--status`, `--update` (Daten und
+`.env` bleiben erhalten), `pct reboot` (Autostart auf `onboot=1`, Container nach
+~10 s wieder healthy), Backup (`docker exec torq /torq backup`) sowie die
+Ersteinrichtung und Anmeldung über die Web-UI in Chromium.
+
 ## Bekannte Einschränkungen
 
-- **Echter Proxmox-Lauf und Reboot-Test** stehen aus: Der Installer wurde gegen die
-  Mock-Umgebung geprüft; ein realer `pct create`/Docker-Pull/Reboot-Test auf einem
-  PVE-Host muss noch erfolgen.
 - Kein offizielles Community-Script vorhanden (Stand 2026-12-16; `ct/torq.sh` 404).
 - Die optionale Android-App (`torq-mobile`) und PWA-Features (Passkeys, sichere
   Cookies) brauchen für vollen Funktionsumfang HTTPS und eine gesetzte
