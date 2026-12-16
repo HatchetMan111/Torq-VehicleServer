@@ -136,7 +136,8 @@ reset_state() { # frischer CT-Zustand für den nächsten Case
     # Persistente Fixture-Flags, die kein "*_fail"/"*_down"-Muster treffen:
     rm -f "$HS"/pveam_empty "$HS"/template_downloaded "$HS"/nextid "$HS"/pvesm_fail \
           "$HS"/no_thin "$HS"/ps_empty "$HS"/torq_down "$HS"/apt_update_fail \
-          "$HS"/apt_update_fail_count "$HS"/low_space "$HS"/old_pvesm_format
+          "$HS"/apt_update_fail_count "$HS"/low_space "$HS"/old_pvesm_format \
+          "$HS"/setup_done
     echo "ok" > "$HS/getent_mode"
     # shellcheck disable=SC2115  # MOCKROOT endet auf torq-harness.*, nie auf "/"
     rm -rf "$MOCKROOT"/* "$MK/fixtures"/*
@@ -515,6 +516,15 @@ fi
 # -fsS auf /healthz: der Installer prüft den Body auf "status":"ok"
 if [[ "$url" == */healthz && "$code" == "200" ]]; then
     echo '{"status":"ok","version":"1.35.0"}'
+    exit 0
+fi
+# Ersteinrichtung: setup_done-Fixture schaltet auf "Administrator vorhanden"
+if [[ "$url" == */api/v1/setup/status && "$code" == "200" ]]; then
+    if [[ -f "$HS/setup_done" ]]; then
+        echo '{"setup_required":false}'
+    else
+        echo '{"setup_required":true}'
+    fi
     exit 0
 fi
 if [[ "$code" == "200" ]]; then
@@ -1175,6 +1185,28 @@ assert_out "Basis-URL:  <leer – LAN-Betrieb>"
 assert_out "Web-UI:     http://10.120.5.42:8080  (HTTP 200)"
 assert_out "Health:     http://10.120.5.42:8080/healthz  (HTTP 200)"
 assert_out "Konto sofort anlegen"
+
+t "Status (eingerichtet, Admin vorhanden)"
+reset_state
+seed_ct 214 running torq
+write_env
+ln -sf "$MK/mock-docker" "$INNERBIN/docker"
+ln -sf "$MK/mock-curl" "$INNERBIN/curl"
+touch "$HS/torq_active" "$HS/docker_active" "$HS/stack_up" "$HS/setup_done"
+run_case timeout 60 "$MK/mock-runner.sh" --status
+assert_exit 0 "$LAST_RC"
+assert_out "Einrichtung: Administrator vorhanden – Anmeldung unter http://10.120.5.42:8080."
+assert_no_out "Konto sofort anlegen"
+
+t "Update auf eingerichteter Instanz (keine Erster-Aufruf-Warnung)"
+reset_state
+seed_ct 214 running torq
+write_env
+touch "$HS/setup_done"
+run_case timeout 60 "$MK/mock-runner.sh" --update
+assert_exit 0 "$LAST_RC"
+assert_out "Einrichtung abgeschlossen – Administrator-Konto vorhanden."
+assert_no_out "Erster Aufruf – sofort Administrator-Konto anlegen"
 
 t "Status (Container läuft, Service tot)"
 reset_state

@@ -426,6 +426,13 @@ get_env_value() { # CT-ID KEY – Wert aus der Stack-.env im Container (leer = n
     pct exec "$1" -- sed -n "s/^$2=//p" "${APP_DIR}/.env" 2>/dev/null | head -1 || true
 }
 
+setup_pending() { # CT-ID PORT – true, solange noch kein Administrator existiert
+    local ct_id="$1" port="$2" body=""
+    body=$(pct exec "$ct_id" -- curl -fsS --max-time 5 \
+        "http://127.0.0.1:${port}/api/v1/setup/status" 2>/dev/null || true)
+    grep -q '"setup_required": *true' <<< "$body"
+}
+
 find_template_storage() {
     # Template-Speicher = Storage mit Inhaltstyp vmtmpl (meist „local“).
     local s=""
@@ -1051,14 +1058,23 @@ print_summary() {
     echo -e "  ${GREEN}${BOLD}════════════════════════════════════════════════════════════${NC}"
 
     echo ""
-    echo -e "  ${YELLOW}${BOLD}⚠ Erster Aufruf – sofort Administrator-Konto anlegen!${NC}"
-    echo "  torq hat KEIN Standard-Passwort und keinen Admin. Solange kein Administrator"
-    echo "  existiert, kann JEDE Person, die ${show_url} erreicht, das Konto anlegen."
-    echo "  Also direkt nach der Installation öffnen und das Admin-Konto erstellen."
+    if setup_pending "$ct_id" "$port"; then
+        echo -e "  ${YELLOW}${BOLD}⚠ Erster Aufruf – sofort Administrator-Konto anlegen!${NC}"
+        echo "  torq hat KEIN Standard-Passwort und keinen Admin. Solange kein Administrator"
+        echo "  existiert, kann JEDE Person, die ${show_url} erreicht, das Konto anlegen."
+        echo "  Also direkt nach der Installation öffnen und das Admin-Konto erstellen."
+    else
+        echo -e "  ${GREEN}✔ Einrichtung abgeschlossen – Administrator-Konto vorhanden.${NC}"
+        echo "  Anmeldung unter ${show_url} (Konto/Passwort wie eingerichtet)."
+    fi
 
     echo ""
     echo -e "  ${CYAN}Erste Schritte:${NC}"
-    echo "  1. ${show_url} öffnen und sofort das Administrator-Konto anlegen."
+    if setup_pending "$ct_id" "$port"; then
+        echo "  1. ${show_url} öffnen und sofort das Administrator-Konto anlegen."
+    else
+        echo "  1. ${show_url} öffnen und anmelden."
+    fi
     echo "  2. Fahrzeug/Garage einrichten, Serviceplan und Erinnerungen pflegen."
     echo "  3. Optional: Android-App torq-mobile (QR-Pairing unter Einstellungen →"
     echo "     Geräte) oder die Web-App als PWA installieren; REST-API unter /api/v1."
@@ -1421,8 +1437,12 @@ do_status() {
     else
         warn "Container hat keine IP (läuft er?)."
     fi
-    info "Hinweis:    Solange kein Administrator existiert, kann jeder die Ersteinrichtung"
-    info "            unter http://${ip:-<IP>}:${port} übernehmen – Konto sofort anlegen."
+    if setup_pending "$ct_id" "$port"; then
+        info "Hinweis:    Solange kein Administrator existiert, kann jeder die Ersteinrichtung"
+        info "            unter http://${ip:-<IP>}:${port} übernehmen – Konto sofort anlegen."
+    else
+        info "Einrichtung: Administrator vorhanden – Anmeldung unter http://${ip:-<IP>}:${port}."
+    fi
 }
 
 # ── Main ───────────────────────────────────────────────────────────────────
